@@ -36,6 +36,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
@@ -107,7 +108,7 @@ public class AndroidApp {
    * Create an app from program files @code{files}. See also Builder::addProgramFiles.
    */
   public static AndroidApp fromProgramFiles(List<Path> files) throws IOException {
-    return builder().addProgramFiles(files).build();
+    return builder().addProgramFiles(files, false).build();
   }
 
   /**
@@ -255,17 +256,10 @@ public class AndroidApp {
    * Write the dex program resources and proguard resource to @code{output}.
    */
   public void write(Path output, OutputMode outputMode) throws IOException {
-    write(output, outputMode, false);
-  }
-
-  /**
-   * Write the dex program resources and proguard resource to @code{output}.
-   */
-  public void write(Path output, OutputMode outputMode, boolean overwrite) throws IOException {
     if (isArchive(output)) {
-      writeToZip(output, outputMode, overwrite);
+      writeToZip(output, outputMode);
     } else {
-      writeToDirectory(output, outputMode, overwrite);
+      writeToDirectory(output, outputMode);
     }
   }
 
@@ -273,15 +267,14 @@ public class AndroidApp {
    * Write the dex program resources and proguard resource to @code{directory}.
    */
   public void writeToDirectory(Path directory, OutputMode outputMode) throws IOException {
-    writeToDirectory(directory, outputMode, false);
-  }
-
-  /**
-   * Write the dex program resources and proguard resource to @code{directory}.
-   */
-  public void writeToDirectory(
-      Path directory, OutputMode outputMode, boolean overwrite) throws IOException {
-    CopyOption[] options = copyOptions(overwrite);
+    if (outputMode == OutputMode.Indexed) {
+      for (Path path : Files.list(directory).collect(Collectors.toList())) {
+        if (isClassesDexFile(path)) {
+          Files.delete(path);
+        }
+      }
+    }
+    CopyOption[] options = new CopyOption[] {StandardCopyOption.REPLACE_EXISTING};
     try (Closer closer = Closer.create()) {
       List<Resource> dexProgramSources = getDexProgramResources();
       for (int i = 0; i < dexProgramSources.size(); i++) {
@@ -289,6 +282,31 @@ public class AndroidApp {
         Files.copy(dexProgramSources.get(i).getStream(closer), fileName, options);
       }
     }
+  }
+
+  private static boolean isClassesDexFile(Path file) {
+    String name = file.getFileName().toString().toLowerCase();
+    if (!name.startsWith("classes") || !name.endsWith(".dex")) {
+      return false;
+    }
+    String numeral = name.substring("classes".length(), name.length() - ".dex".length());
+    if (numeral.isEmpty()) {
+      return true;
+    }
+    char c0 = numeral.charAt(0);
+    if (numeral.length() == 1) {
+      return '2' <= c0 && c0 <= '9';
+    }
+    if (c0 < '1' || '9' < c0) {
+      return false;
+    }
+    for (int i = 1; i < numeral.length(); i++) {
+      char c = numeral.charAt(i);
+      if (c < '0' || '9' < c) {
+        return false;
+      }
+    }
+    return true;
   }
 
   public List<byte[]> writeToMemory() throws IOException {
@@ -309,15 +327,8 @@ public class AndroidApp {
    * Write the dex program resources to @code{archive} and the proguard resource as its sibling.
    */
   public void writeToZip(Path archive, OutputMode outputMode) throws IOException {
-    writeToZip(archive, outputMode, false);
-  }
-
-  /**
-   * Write the dex program resources to @code{archive} and the proguard resource as its sibling.
-   */
-  public void writeToZip(
-      Path archive, OutputMode outputMode, boolean overwrite) throws IOException {
-    OpenOption[] options = openOptions(overwrite);
+    OpenOption[] options =
+        new OpenOption[] {StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING};
     try (Closer closer = Closer.create()) {
       try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(archive, options))) {
         List<Resource> dexProgramSources = getDexProgramResources();
@@ -349,19 +360,6 @@ public class AndroidApp {
     InputStream input = getMainDexList(closer);
     assert input != null;
     out.write(ByteStreams.toByteArray(input));
-  }
-
-  private OpenOption[] openOptions(boolean overwrite) {
-    return new OpenOption[]{
-        overwrite ? StandardOpenOption.CREATE : StandardOpenOption.CREATE_NEW,
-        StandardOpenOption.TRUNCATE_EXISTING
-    };
-  }
-
-  private CopyOption[] copyOptions(boolean overwrite) {
-    return overwrite
-        ? new CopyOption[]{StandardCopyOption.REPLACE_EXISTING}
-        : new CopyOption[]{};
   }
 
   /**
@@ -410,7 +408,7 @@ public class AndroidApp {
     public Builder addProgramDirectory(Path directory) throws IOException {
       File[] resources = directory.toFile().listFiles(file -> isDexFile(file.toPath()));
       for (File source : resources) {
-        addFile(source.toPath(), ClassKind.PROGRAM);
+        addFile(source.toPath(), ClassKind.PROGRAM, false);
       }
       File mapFile = new File(directory.toFile(), DEFAULT_PROGUARD_MAP_FILE);
       if (mapFile.exists()) {
@@ -423,15 +421,15 @@ public class AndroidApp {
      * Add program file resources.
      */
     public Builder addProgramFiles(Path... files) throws IOException {
-      return addProgramFiles(Arrays.asList(files));
+      return addProgramFiles(Arrays.asList(files), false);
     }
 
     /**
      * Add program file resources.
      */
-    public Builder addProgramFiles(Collection<Path> files) throws IOException {
+    public Builder addProgramFiles(Collection<Path> files, boolean skipDex) throws IOException {
       for (Path file : files) {
-        addFile(file, ClassKind.PROGRAM);
+        addFile(file, ClassKind.PROGRAM, skipDex);
       }
       return this;
     }
@@ -448,7 +446,7 @@ public class AndroidApp {
      */
     public Builder addClasspathFiles(Collection<Path> files) throws IOException {
       for (Path file : files) {
-        addFile(file, ClassKind.CLASSPATH);
+        addFile(file, ClassKind.CLASSPATH, false);
       }
       return this;
     }
@@ -473,7 +471,7 @@ public class AndroidApp {
      */
     public Builder addLibraryFiles(Collection<Path> files) throws IOException {
       for (Path file : files) {
-        addFile(file, ClassKind.LIBRARY);
+        addFile(file, ClassKind.LIBRARY, false);
       }
       return this;
     }
@@ -612,22 +610,22 @@ public class AndroidApp {
       throw new Unreachable();
     }
 
-    private void addFile(Path file, ClassKind classKind) throws IOException {
+    private void addFile(Path file, ClassKind classKind, boolean skipDex) throws IOException {
       if (!Files.exists(file)) {
         throw new FileNotFoundException("Non-existent input file: " + file);
       }
-      if (isDexFile(file)) {
+      if (isDexFile(file) && !skipDex) {
         resources(classKind).add(Resource.fromFile(Resource.Kind.DEX, file));
       } else if (isClassFile(file)) {
         resources(classKind).add(Resource.fromFile(Resource.Kind.CLASSFILE, file));
       } else if (isArchive(file)) {
-        addArchive(file, classKind);
+        addArchive(file, classKind, skipDex);
       } else {
         throw new CompilationError("Unsupported source file type for file: " + file);
       }
     }
 
-    private void addArchive(Path archive, ClassKind classKind) throws IOException {
+    private void addArchive(Path archive, ClassKind classKind, boolean skipDex) throws IOException {
       assert isArchive(archive);
       boolean containsDexData = false;
       boolean containsClassData = false;
@@ -635,7 +633,7 @@ public class AndroidApp {
         ZipEntry entry;
         while ((entry = stream.getNextEntry()) != null) {
           Path name = Paths.get(entry.getName());
-          if (isDexFile(name)) {
+          if (isDexFile(name) && !skipDex) {
             containsDexData = true;
             resources(classKind).add(Resource.fromBytes(
                 Resource.Kind.DEX, ByteStreams.toByteArray(stream)));
