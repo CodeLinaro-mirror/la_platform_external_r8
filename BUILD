@@ -14,6 +14,7 @@ java_library(
     visibility = ["//tools/base/build-system/builder:__subpackages__"],
     deps = [
         "//tools/base/third_party:com.google.guava_guava",
+        "//tools/base/third_party:com.googlecode.json-simple_json-simple",
         "//tools/base/third_party:it.unimi.dsi_fastutil",
         "//tools/base/third_party:net.sf.jopt-simple_jopt-simple",
         "//tools/base/third_party:org.apache.commons_commons-compress",

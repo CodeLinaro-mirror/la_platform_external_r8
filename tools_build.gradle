@@ -24,6 +24,7 @@ dependencies {
     compile libs.fastutil
     compile libs.guava
     compile libs.jopt
+    compile libs.json_simple
 }
 
 sourceSets {
