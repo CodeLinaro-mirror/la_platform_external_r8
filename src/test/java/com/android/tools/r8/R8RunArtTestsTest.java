@@ -7,6 +7,7 @@ import static com.android.tools.r8.TestCondition.compilers;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
+import com.android.tools.r8.JctfTestSpecifications.Outcome;
 import com.android.tools.r8.ToolHelper.ArtCommandBuilder;
 import com.android.tools.r8.ToolHelper.DexVm;
 import com.android.tools.r8.ToolHelper.ProcessResult;
@@ -43,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import org.junit.ComparisonFailure;
 import org.junit.Rule;
@@ -75,9 +77,9 @@ public abstract class R8RunArtTestsTest {
     R8_AFTER_D8 // refers to the R8 (default: debug) step but implies a previous D8 step as well
   }
 
-  private static final String ART_TESTS_DIR = "tests/2017-07-07/art";
+  private static final String ART_TESTS_DIR = "tests/2017-07-27/art";
   private static final String ART_LEGACY_TESTS_DIR = "tests/2016-12-19/art/";
-  private static final String ART_TESTS_NATIVE_LIBRARY_DIR = "tests/2017-07-07/art/lib64";
+  private static final String ART_TESTS_NATIVE_LIBRARY_DIR = "tests/2017-07-27/art/lib64";
   private static final String ART_LEGACY_TESTS_NATIVE_LIBRARY_DIR = "tests/2016-12-19/art/lib64";
 
   // Input jar for jctf tests.
@@ -97,16 +99,20 @@ public abstract class R8RunArtTestsTest {
       new ImmutableMap.Builder<String, Integer>()
           // Android O
           .put("952-invoke-custom", Constants.ANDROID_O_API)
+          .put("952-invoke-custom-kinds", Constants.ANDROID_O_API)
           .put("953-invoke-polymorphic-compiler", Constants.ANDROID_O_API)
           .put("957-methodhandle-transforms", Constants.ANDROID_O_API)
           .put("958-methodhandle-stackframe", Constants.ANDROID_O_API)
           .put("959-invoke-polymorphic-accessors", Constants.ANDROID_O_API)
+          .put("990-method-handle-and-mr", Constants.ANDROID_O_API)
           // Test intentionally asserts presence of bridge default methods desugar removes.
           .put("044-proxy", Constants.ANDROID_N_API)
           // Test intentionally asserts absence of default interface method in a class.
           .put("048-reflect-v8", Constants.ANDROID_N_API)
           // Uses default interface methods.
+          .put("162-method-resolution", Constants.ANDROID_N_API)
           .put("616-cha-interface-default", Constants.ANDROID_N_API)
+          .put("1910-transform-with-default", Constants.ANDROID_N_API)
           // Interface initializer is not triggered after desugaring.
           .put("962-iface-static", Constants.ANDROID_N_API)
           // Interface initializer is not triggered after desugaring.
@@ -224,6 +230,7 @@ public abstract class R8RunArtTestsTest {
       "497-inlining-and-class-loader",
       "626-const-class-linking",
       "642-fp-callees",
+      "660-clinit",
       "909-attach-agent",
       "914-hello-obsolescence",
       "915-obsolete-2",
@@ -263,7 +270,16 @@ public abstract class R8RunArtTestsTest {
       "949-in-memory-transform",
       "950-redefine-intrinsic",
       "951-threaded-obsolete",
-      "980-redefine-object"
+      "980-redefine-object",
+      "1900-track-alloc",
+      "1901-get-bytecodes",
+      "1902-suspend",
+      "1903-suspend-self",
+      "1904-double-suspend",
+      "1906-suspend-list-me-first",
+      "1907-suspend-list-self-twice",
+      "1909-per-agent-tls",
+      "1910-transform-with-default"
   );
 
   // Tests with custom run.
@@ -665,7 +681,8 @@ public abstract class R8RunArtTestsTest {
           .put("600-verifier-fails", TestCondition.match(TestCondition.R8_COMPILER))
           // Contains a method that falls off the end without a return.
           .put("606-erroneous-class", TestCondition
-              .match(TestCondition.tools(DexTool.DX, DexTool.JACK), TestCondition.R8_COMPILER))
+              .match(TestCondition.tools(DexTool.DX, DexTool.JACK),
+                  TestCondition.R8_NOT_AFTER_D8_COMPILER))
           .put("064-field-access", TestCondition
               .match(TestCondition.tools(DexTool.NONE), TestCondition.D8_COMPILER))
           .build();
@@ -673,6 +690,11 @@ public abstract class R8RunArtTestsTest {
   // Tests that are invalid dex files and on which R8/D8 fails and that is OK.
   private static final Multimap<String, TestCondition> expectedToFailWithCompiler =
       new ImmutableListMultimap.Builder<String, TestCondition>()
+          // When starting from the Dex frontend we see two definitions of the same class coming
+          // from two differents dex files.
+          .put("064-field-access",
+              TestCondition.match(TestCondition.tools(DexTool.DX, DexTool.JACK),
+                  TestCondition.runtimes(DexVm.ART_DEFAULT)))
           // When starting from the Jar frontend we see the A$B class both from the Java source
           // code and from the smali dex code. We reject that because there are then two definitions
           // of the same class in the application. When running from the final dex files there is
@@ -680,8 +702,18 @@ public abstract class R8RunArtTestsTest {
           .put("121-modifiers", TestCondition.match(TestCondition.tools(DexTool.NONE)))
           // This test uses register r1 in method that is declared to only use 1 register (r0).
           .put("142-classloader2", TestCondition.match(TestCondition.R8_COMPILER))
+          // When starting from the Dex frontend we see two definitions of the same class coming
+          // from two differents dex files.
+          .put("162-method-resolution",
+              TestCondition.match(TestCondition.tools(DexTool.DX, DexTool.JACK)))
           // This test uses an uninitialized register.
           .put("471-uninitialized-locals", TestCondition.match(TestCondition.R8_COMPILER))
+          // When starting from the Dex frontend we see two definitions of the same class coming
+          // from two differents dex files.
+          .put("606-erroneous-class",
+              TestCondition
+                  .match(TestCondition.tools(DexTool.DX, DexTool.JACK), TestCondition.D8_COMPILER,
+                      TestCondition.runtimes(DexVm.ART_DEFAULT)))
           // This test is starting from invalid dex code. It splits up a double value and uses
           // the first register of a double with the second register of another double.
           .put("800-smali", TestCondition.match(TestCondition.R8_COMPILER))
@@ -699,7 +731,7 @@ public abstract class R8RunArtTestsTest {
   private static List<String> noInputJar = ImmutableList.of(
       "064-field-access", // Missing classes2 dir (has src2)
       "097-duplicate-method", // No input class files.
-      "606-erroneous-class", // Based on multiple smali files.
+      "162-method-resolution", // Based on multiple jasmin files
       "630-safecast-array", // No input class files.
       "801-VoidCheckCast", // No input class files.
       "804-class-extends-itself", // No input class files.
@@ -743,6 +775,31 @@ public abstract class R8RunArtTestsTest {
                   DexVm.ART_4_4_4, DexVm.ART_5_1_1, DexVm.ART_6_0_1, DexVm.ART_7_0_0)))
           .build();
 
+  public static List<String> requireInliningToBeDisabled = ImmutableList.of(
+      // Test require that a call is not inlined to trigger an OOM.
+      "163-app-image-methods",
+
+      // Test for a specific stack trace that gets destroyed by inlining.
+      "492-checker-inline-invoke-interface",
+      "493-checker-inline-invoke-interface",
+      "488-checker-inline-recursive-calls",
+      "487-checker-inline-calls",
+      "122-npe",
+      "141-class-unload",
+
+      // Calls some internal art methods that cannot tolerate inlining.
+      "466-get-live-vreg",
+
+      // Requires a certain call pattern to surface an Art bug.
+      "534-checker-bce-deoptimization",
+
+      // Requires something to be allocated in a method so that it goes out of scope.
+      "059-finalizer-throw",
+
+      // Has tests in submethods, which we should not inline.
+      "625-checker-licm-regressions"
+  );
+
   private static List<String> failuresToTriage = ImmutableList.of(
       // This is flaky.
       "104-growth-limit",
@@ -781,7 +838,11 @@ public abstract class R8RunArtTestsTest {
 
       // These two fail with missing *-hostdex.jar files.
       "648-inline-caches-unresolved",
-      "998-redefine-use-after-free"
+      "998-redefine-use-after-free",
+
+      // (b/63608437) This test uses method handle kind unsupported by R8 and trigger a R8 bug
+      // that shared call site entries when it should not.
+      "952-invoke-custom-kinds"
   );
 
   private static class TestSpecification {
@@ -812,11 +873,14 @@ public abstract class R8RunArtTestsTest {
     private final boolean failsWithArtOriginalOnly;
     // Test might produce different outputs.
     private final boolean outputMayDiffer;
+    // Whether to disable inlining
+    private final boolean disableInlining;
 
     TestSpecification(String name, DexTool dexTool,
         File directory, boolean skipArt, boolean skipTest, boolean failsWithX8,
         boolean failsWithArt, boolean failsWithArtOutput, boolean failsWithArtOriginalOnly,
-        String nativeLibrary, boolean expectedToFailWithX8, boolean outputMayDiffer) {
+        String nativeLibrary, boolean expectedToFailWithX8, boolean outputMayDiffer,
+        boolean disableInlining) {
       this.name = name;
       this.dexTool = dexTool;
       this.nativeLibrary = nativeLibrary;
@@ -829,12 +893,13 @@ public abstract class R8RunArtTestsTest {
       this.failsWithArtOriginalOnly = failsWithArtOriginalOnly;
       this.expectedToFailWithX8 = expectedToFailWithX8;
       this.outputMayDiffer = outputMayDiffer;
+      this.disableInlining = disableInlining;
     }
 
     TestSpecification(String name, DexTool dexTool, File directory, boolean skipArt,
-        boolean failsWithArt) {
+        boolean failsWithArt, boolean disableInlining) {
       this(name, dexTool, directory, skipArt,
-          false, false, failsWithArt, false, false, null, false, false);
+          false, false, failsWithArt, false, false, null, false, false, disableInlining);
     }
 
     public File resolveFile(String name) {
@@ -889,9 +954,9 @@ public abstract class R8RunArtTestsTest {
   }
 
   private static Map<SpecificationKey, TestSpecification> getTestsMap(
-      CompilerUnderTest compilerUnderTest, CompilationMode compilationMode, DexVm version) {
+      CompilerUnderTest compilerUnderTest, CompilationMode compilationMode, DexVm dexVm) {
     File artTestDir = new File(ART_TESTS_DIR);
-    if (version != DexVm.ART_DEFAULT) {
+    if (dexVm != DexVm.ART_DEFAULT) {
       artTestDir = new File(ART_LEGACY_TESTS_DIR);
     }
     if (!artTestDir.exists()) {
@@ -911,7 +976,6 @@ public abstract class R8RunArtTestsTest {
     // Collect the tests requiring the native library.
     Set<String> useNativeLibrary = Sets.newHashSet(useJNI);
 
-    DexVm dexVm = ToolHelper.getDexVm();
     for (DexTool dexTool : DexTool.values()) {
       // Collect the tests failing code generation.
       Set<String> failsWithCompiler =
@@ -943,11 +1007,11 @@ public abstract class R8RunArtTestsTest {
         failsWithArt.addAll(tmpSet);
       }
 
-      if (!ToolHelper.isDefaultDexVm()) {
+      if (!ToolHelper.isDefaultDexVm(dexVm)) {
         // Generally failing when not TOT art.
         failsWithArt.addAll(expectedToFailRunWithArtNonDefault);
         // Version specific failures
-        failsWithArt.addAll(expectedToFailRunWithArtVersion.get(ToolHelper.getDexVm()));
+        failsWithArt.addAll(expectedToFailRunWithArtVersion.get(dexVm));
       }
 
       // Collect the tests failing with output differences in Art.
@@ -980,7 +1044,8 @@ public abstract class R8RunArtTestsTest {
                 failsRunWithArtOriginalOnly.contains(name),
                 useNativeLibrary.contains(name) ? "arttest" : null,
                 expectedToFailWithCompilerSet.contains(name),
-                outputMayDiffer.contains(name)));
+                outputMayDiffer.contains(name),
+                requireInliningToBeDisabled.contains(name)));
       }
     }
     return data;
@@ -1049,9 +1114,11 @@ public abstract class R8RunArtTestsTest {
       CompilerUnderTest compilerUnderTest,
       Collection<String> fileNames,
       String resultPath,
-      CompilationMode compilationMode)
+      CompilationMode compilationMode,
+      boolean disableInlining)
       throws IOException, ProguardRuleParserException, ExecutionException, CompilationException {
-    executeCompilerUnderTest(compilerUnderTest, fileNames, resultPath, compilationMode, null);
+    executeCompilerUnderTest(compilerUnderTest, fileNames, resultPath, compilationMode, null,
+        disableInlining);
   }
 
   private void executeCompilerUnderTest(
@@ -1059,50 +1126,52 @@ public abstract class R8RunArtTestsTest {
       Collection<String> fileNames,
       String resultPath,
       CompilationMode mode,
-      String keepRulesFile)
+      String keepRulesFile,
+      boolean disableInlining)
       throws IOException, ProguardRuleParserException, ExecutionException, CompilationException {
     assert mode != null;
     switch (compilerUnderTest) {
-      case D8:
-        {
-          assert keepRulesFile == null : "Keep-rules file specified for D8.";
-          D8Command.Builder builder =
-              D8Command.builder()
-                  .setMode(mode)
-                  .addProgramFiles(ListUtils.map(fileNames, Paths::get));
-          Integer minSdkVersion = needMinSdkVersion.get(name);
-          if (minSdkVersion != null) {
-            builder.setMinApiLevel(minSdkVersion);
-          }
-          D8Output output = D8.run(builder.build());
-          output.write(Paths.get(resultPath));
-          break;
+      case D8: {
+        assert keepRulesFile == null : "Keep-rules file specified for D8.";
+        D8Command.Builder builder =
+            D8Command.builder()
+                .setMode(mode)
+                .addProgramFiles(ListUtils.map(fileNames, Paths::get));
+        Integer minSdkVersion = needMinSdkVersion.get(name);
+        if (minSdkVersion != null) {
+          builder.setMinApiLevel(minSdkVersion);
         }
-      case R8:
-        {
-          R8Command.Builder builder =
-              R8Command.builder()
-                  .setMode(mode)
-                  .setOutputPath(Paths.get(resultPath))
-                  .addProgramFiles(ListUtils.map(fileNames, Paths::get))
-                  .setIgnoreMissingClasses(true);
-          Integer minSdkVersion = needMinSdkVersion.get(name);
-          if (minSdkVersion != null) {
-            builder.setMinApiLevel(minSdkVersion);
-          }
-          if (keepRulesFile != null) {
-            builder.addProguardConfigurationFiles(Paths.get(keepRulesFile));
-          }
-          // Add internal flags for testing purposes.
-          ToolHelper.runR8(
-              builder.build(),
-              options -> {
-                if (enableInterfaceMethodDesugaring.contains(name)) {
-                  options.interfaceMethodDesugaring = OffOrAuto.Auto;
-                }
-              });
-          break;
+        D8Output output = D8.run(builder.build());
+        output.write(Paths.get(resultPath));
+        break;
+      }
+      case R8: {
+        R8Command.Builder builder =
+            R8Command.builder()
+                .setMode(mode)
+                .setOutputPath(Paths.get(resultPath))
+                .addProgramFiles(ListUtils.map(fileNames, Paths::get))
+                .setIgnoreMissingClasses(true);
+        Integer minSdkVersion = needMinSdkVersion.get(name);
+        if (minSdkVersion != null) {
+          builder.setMinApiLevel(minSdkVersion);
         }
+        if (keepRulesFile != null) {
+          builder.addProguardConfigurationFiles(Paths.get(keepRulesFile));
+        }
+        // Add internal flags for testing purposes.
+        ToolHelper.runR8(
+            builder.build(),
+            options -> {
+              if (enableInterfaceMethodDesugaring.contains(name)) {
+                options.interfaceMethodDesugaring = OffOrAuto.Auto;
+              }
+              if (disableInlining) {
+                options.inlineAccessors = false;
+              }
+            });
+        break;
+      }
       default:
         assert false : compilerUnderTest;
     }
@@ -1159,6 +1228,15 @@ public abstract class R8RunArtTestsTest {
     return auxClassFiles;
   }
 
+  private static BiFunction<Outcome, Boolean, TestSpecification> jctfOutcomeToSpecification(
+      String name, DexTool dexTool, File resultDir) {
+    return (outcome, noInlining) -> new TestSpecification(name, dexTool, resultDir,
+        outcome == JctfTestSpecifications.Outcome.TIMEOUTS_WITH_ART
+            || outcome == JctfTestSpecifications.Outcome.FLAKY_WITH_ART,
+        outcome == JctfTestSpecifications.Outcome.FAILS_WITH_ART,
+        noInlining);
+  }
+
   protected void runJctfTest(CompilerUnderTest compilerUnderTest, String classFilePath,
       String fullClassName)
       throws IOException, ProguardRuleParserException, ExecutionException, CompilationException {
@@ -1173,13 +1251,9 @@ public abstract class R8RunArtTestsTest {
 
     File resultDir = temp.newFolder(firstCompilerUnderTest.toString().toLowerCase() + "-output");
 
-    JctfTestSpecifications.Outcome expectedOutcome =
-        JctfTestSpecifications.getExpectedOutcome(
-            name, firstCompilerUnderTest, dexVm, compilationMode);
-    TestSpecification specification = new TestSpecification(name, DexTool.NONE, resultDir,
-        expectedOutcome == JctfTestSpecifications.Outcome.TIMEOUTS_WITH_ART
-            || expectedOutcome == JctfTestSpecifications.Outcome.FLAKY_WITH_ART,
-        expectedOutcome == JctfTestSpecifications.Outcome.FAILS_WITH_ART);
+    TestSpecification specification = JctfTestSpecifications.getExpectedOutcome(
+        name, firstCompilerUnderTest, dexVm, compilationMode,
+        jctfOutcomeToSpecification(name, DexTool.NONE, resultDir));
 
     if (specification.skipTest) {
       return;
@@ -1262,13 +1336,9 @@ public abstract class R8RunArtTestsTest {
               .collect(Collectors.toList());
       File r8ResultDir = temp.newFolder("r8-output");
       compilationMode = CompilationMode.DEBUG;
-      expectedOutcome =
-          JctfTestSpecifications.getExpectedOutcome(
-              name, CompilerUnderTest.R8_AFTER_D8, dexVm, compilationMode);
-      specification = new TestSpecification(name, DexTool.DX, r8ResultDir,
-          expectedOutcome == JctfTestSpecifications.Outcome.TIMEOUTS_WITH_ART
-              || expectedOutcome == JctfTestSpecifications.Outcome.FLAKY_WITH_ART,
-          expectedOutcome == JctfTestSpecifications.Outcome.FAILS_WITH_ART);
+      specification = JctfTestSpecifications.getExpectedOutcome(
+          name, CompilerUnderTest.R8_AFTER_D8, dexVm, compilationMode,
+          jctfOutcomeToSpecification(name, DexTool.DX, r8ResultDir));
       if (specification.skipTest) {
         return;
       }
@@ -1292,7 +1362,8 @@ public abstract class R8RunArtTestsTest {
       DexVm dexVm,
       File resultDir)
       throws IOException, ProguardRuleParserException, ExecutionException, CompilationException {
-    executeCompilerUnderTest(compilerUnderTest, fileNames, resultDir.getAbsolutePath(), mode);
+    executeCompilerUnderTest(compilerUnderTest, fileNames, resultDir.getAbsolutePath(), mode,
+        specification.disableInlining);
 
     if (!ToolHelper.artSupported()) {
       return;
@@ -1445,7 +1516,8 @@ public abstract class R8RunArtTestsTest {
       thrown.expect(CompilationError.class);
       try {
         executeCompilerUnderTest(
-            compilerUnderTest, fileNames, resultDir.getCanonicalPath(), compilationMode, null);
+            compilerUnderTest, fileNames, resultDir.getCanonicalPath(), compilationMode,
+            specification.disableInlining);
       } catch (CompilationException e) {
         throw new CompilationError(e.getMessage(), e);
       } catch (ExecutionException e) {
@@ -1456,12 +1528,14 @@ public abstract class R8RunArtTestsTest {
     } else if (specification.failsWithX8) {
       thrown.expect(Throwable.class);
       executeCompilerUnderTest(
-          compilerUnderTest, fileNames, resultDir.getCanonicalPath(), compilationMode);
+          compilerUnderTest, fileNames, resultDir.getCanonicalPath(), compilationMode,
+          specification.disableInlining);
       System.err.println("Should have failed R8/D8 compilation with an exception.");
       return;
     } else {
       executeCompilerUnderTest(
-          compilerUnderTest, fileNames, resultDir.getCanonicalPath(), compilationMode);
+          compilerUnderTest, fileNames, resultDir.getCanonicalPath(), compilationMode,
+          specification.disableInlining);
     }
 
     if (!specification.skipArt && ToolHelper.artSupported()) {
