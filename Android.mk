@@ -26,3 +26,12 @@ LOCAL_STATIC_JAVA_LIBRARIES := \
     d8-support-json-simple \
     guavalib 
 include $(BUILD_HOST_JAVA_LIBRARY)
+
+include $(CLEAR_VARS)
+    LOCAL_SRC_FILES := etc/d8
+    LOCAL_MODULE := d8
+    LOCAL_MODULE_CLASS := EXECUTABLES
+    LOCAL_IS_HOST_MODULE := true
+    LOCAL_MODULE_TAGS := optional
+    LOCAL_REQUIRED_MODULES := d8
+include $(BUILD_PREBUILT)
