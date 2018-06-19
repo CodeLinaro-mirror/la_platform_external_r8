@@ -30,7 +30,6 @@ java_library_host  {
 java_import_host {
     name: "r8-support",
     jars: [
-        "deps/annotations-13.0.jar",
         "deps/asm-6.0.jar",
         "deps/asm-commons-6.0.jar",
         "deps/asm-tree-6.0.jar",
