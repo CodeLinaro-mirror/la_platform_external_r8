@@ -424,11 +424,29 @@ public abstract class DexClass extends DexDefinition {
   }
 
   public boolean isSerializable(AppInfo appInfo) {
-    return type.implementedInterfaces(appInfo).contains(appInfo.dexItemFactory.serializableType);
+    return type.isSerializable(appInfo);
   }
 
   public boolean isExternalizable(AppInfo appInfo) {
-    return type.implementedInterfaces(appInfo).contains(appInfo.dexItemFactory.externalizableType);
+    return type.isExternalizable(appInfo);
+  }
+
+  public boolean classInitializationMayHaveSideEffects(AppInfo appInfo) {
+    if (hasNonTrivialClassInitializer()) {
+      return true;
+    }
+    if (defaultValuesForStaticFieldsMayTriggerAllocation()) {
+      return true;
+    }
+    for (DexType iface : interfaces.values) {
+      if (iface.classInitializationMayHaveSideEffects(appInfo)) {
+        return true;
+      }
+    }
+    if (superType != null && superType.classInitializationMayHaveSideEffects(appInfo)) {
+      return true;
+    }
+    return false;
   }
 
   public boolean defaultValuesForStaticFieldsMayTriggerAllocation() {
