@@ -39,6 +39,6 @@ java_import_host {
         "deps/gson-2.7.jar",
         "deps/guava-23.0.jar",
         "deps/jopt-simple-4.6.jar",
-        "deps/kotlinx-metadata-jvm-0.0.3.jar",
+        "deps/kotlinx-metadata-jvm-0.0.4.jar",
     ],
 }
