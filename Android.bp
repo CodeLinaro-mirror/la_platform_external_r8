@@ -30,11 +30,11 @@ java_library_host  {
 java_import_host {
     name: "r8-support",
     jars: [
-        "deps/asm-6.2.1.jar",
-        "deps/asm-analysis-6.2.1.jar",
-        "deps/asm-commons-6.2.1.jar",
-        "deps/asm-tree-6.2.1.jar",
-        "deps/asm-util-6.2.1.jar",
+        "deps/asm-7.1.jar",
+        "deps/asm-analysis-7.1.jar",
+        "deps/asm-commons-7.1.jar",
+        "deps/asm-tree-7.1.jar",
+        "deps/asm-util-7.1.jar",
         "deps/fastutil-7.2.0.jar",
         "deps/gson-2.7.jar",
         "deps/guava-23.0.jar",
